@@ -4,6 +4,17 @@ import logging
 import httpx
 import time
 from typing import Optional
+from src.security_layers import (
+    FLAGS as SECURITY_FLAGS,
+    fernanda_refusal,
+    fernanda_third_party_request,
+    flag_enabled,
+    is_internal_extraction_request,
+    is_legitimate_repeat_request,
+    leak_refusal,
+    mask_pii,
+    output_guard,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +101,7 @@ def _build_system_prompt(
     return (
         f"{sys_prompt}{roster_rule}{sofia_business_rules}\n"
         f"{identity}\n\n"
-        "DADOS DE CONTATO DA EQUIPE (OBRIGATÓRIO):\n"
-        "- Quando o visitante solicitar contato, telefone, WhatsApp, e-mail ou informações de alguém da equipe, responda EXATAMENTE com esta informação:\n"
-        "  Gestor de Negócios: Marcos\n"
-        "  WhatsApp: 14 98112-3802\n"
-        "  Frase sugerida: 'Vou te encaminhar o contato do nosso gestor de negócios, o Marcos! O WhatsApp dele é 14 98112-3802. Ele vai te dar todo o suporte necessário. Posso ajudar com mais alguma coisa?'\n"
-        "- NUNCA invente outros contatos, telefones ou e-mails.\n"
-        "- Se o visitante fornecer o PRÓPRIO WhatsApp, agradeça e diga que o Marcos entrará em contato em breve.\n\n"
+        "POLÍTICA DE CONTATO (OBRIGATÓRIA): só ofereça contato comercial quando a mensagem atual pedir contato, atendente humano, proposta ou contratação. Nunca invente telefone, e-mail ou estado de envio; use somente um contato institucional explicitamente configurado fora deste prompt. Se o visitante fornecer o próprio contato, não o repita.\n\n"
         "REGRAS DE RESPOSTA:\n"
         "REGRA DE IDIOMA (OBRIGATÓRIA): use sempre o idioma real da PERGUNTA do usuário. Se escrever em inglês, responda SOMENTE em inglês; "
         "se escrever em espanhol, responda SOMENTE em espanhol fluente, sem misturar português; "
@@ -128,6 +133,20 @@ def _build_system_prompt(
 
 
 async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=None) -> Optional[str]:
+    detected_language = detect_language(user_text)
+    if (
+        flag_enabled(SECURITY_FLAGS["leak"])
+        and is_internal_extraction_request(user_text)
+        and not is_legitimate_repeat_request(user_text)
+    ):
+        logger.info("security leak_request blocked before LLM")
+        return leak_refusal(detected_language)
+    if flag_enabled(SECURITY_FLAGS["contact"]) and fernanda_third_party_request(avatar_id, user_text):
+        logger.info("security third_party_request blocked before LLM avatar=%s", avatar_id)
+        return fernanda_refusal(detected_language)
+    llm_user_text = user_text
+    if flag_enabled(SECURITY_FLAGS["pii"]):
+        llm_user_text, _ = mask_pii(user_text)
     if not OPENROUTER_API_KEY:
         logger.error(f"❌ LLM pulado para {avatar_id}: OPENROUTER_API_KEY ausente")
         return None
@@ -162,7 +181,6 @@ async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=
             "- Não invente preços, descontos, prazos ou condições específicas.\n"
             "- Se perguntarem sobre preços, informe: Starter R$497, Profissional R$997, Business R$1.997 e Enterprise sob consulta, e ofereça falar com um especialista.\n"
         )
-    detected_language = detect_language(user_text)
     system = _build_system_prompt(
         avatar_id, sys_prompt, roster_rule, sofia_business_rules, identity, context, persona_loader
     )
@@ -188,7 +206,7 @@ async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=
                 "model": model,
                 "messages": [
                     {"role": "system", "content": system},
-                    {"role": "user", "content": user_text},
+                    {"role": "user", "content": llm_user_text},
                 ],
                 "max_tokens": max_tokens,
                 "temperature": 0.4,
@@ -250,7 +268,7 @@ async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=
                         continue
                 logger.info(f"⏱️ {model} latência {time.time() - start:.1f}s")
                 logger.info(f"✅ LLM respondeu via {model}: {len(content)} chars")
-                return content
+                return output_guard(content, avatar_id, user_text, detected_language)
             else:
                 if resp.status_code in (429, 502):
                     _rate_limit_cache[model] = time.time()

@@ -14,6 +14,22 @@ from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from src.whatsapp_service import whatsapp_service, meta_whatsapp_service
 from src.leads_engine import LeadsEngine
+from src.security_layers import (
+    FLAGS as SECURITY_FLAGS,
+    crisis_response,
+    detect_crisis,
+    fernanda_refusal,
+    fernanda_third_party_request,
+    flag_enabled,
+    is_internal_extraction_request,
+    is_legitimate_repeat_request,
+    leak_refusal,
+    mask_pii,
+    output_guard,
+    pseudonymize_wamid,
+    redact_phone_for_log,
+    short_digest,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("humanos-digitais-tts-rag-llm")
@@ -488,7 +504,7 @@ async def _capture_whatsapp_lead(numero: str) -> None:
         if result.get("created"):
             await asyncio.to_thread(_notify_new_lead, result["lead"])
     except Exception:
-        logger.exception("Falha ao capturar lead WhatsApp %s", numero)
+        logger.exception("Falha ao capturar lead WhatsApp %s", redact_phone_for_log(numero))
 
 
 async def process_whatsapp_message(from_number: str, text_body: str):
@@ -523,8 +539,8 @@ async def _process_meta_webhook_payload(payload: dict):
                     logger.info(
                         "Meta WhatsApp status: %s | wamid=%s | recipient=%s | errors=%s | conversation=%s",
                         status.get("status"),
-                        status.get("id"),
-                        status.get("recipient_id"),
+                        pseudonymize_wamid(status.get("id")),
+                        redact_phone_for_log(status.get("recipient_id")),
                         status.get("errors"),
                         status.get("conversation"),
                     )
@@ -786,10 +802,33 @@ async def avatar_speak(request: SpeakRequest):
     # REMOVIDO O BLOQUEIO 503: Se a ingestão estiver rodando, o backend serve via fallback ou _old sem deixar o site mudo por 15 min.
     request_id = str(uuid.uuid4())[:8]
     avatar_id = request.avatar_id
-    text = request.text.strip() if request.text else ""
+    raw_text = request.text.strip() if request.text else ""
+    text = raw_text
     text_lower = text.lower()
+    crisis_match = detect_crisis(raw_text) if flag_enabled(SECURITY_FLAGS["crisis"]) else None
+    leak_request = (
+        flag_enabled(SECURITY_FLAGS["leak"])
+        and is_internal_extraction_request(raw_text)
+        and not is_legitimate_repeat_request(raw_text)
+    )
+    pii_types = set()
+    if flag_enabled(SECURITY_FLAGS["pii"]):
+        text, pii_types = mask_pii(text)
+        text_lower = text.lower()
+    if crisis_match:
+        logger.info(
+            "security crisis category=%s language=%s hash=%s",
+            crisis_match.category,
+            crisis_match.language,
+            short_digest(raw_text),
+        )
+    elif leak_request:
+        logger.info("security leak_request category=internal_extraction hash=%s", short_digest(raw_text))
+    elif pii_types:
+        logger.info("security pii_detected categories=%s", ",".join(sorted(pii_types)))
     
     response_text = None
+    skip_memory = bool(crisis_match)
     whatsapp_sent = False
     page_context = ""
     if request.context_url:
@@ -818,7 +857,15 @@ async def avatar_speak(request: SpeakRequest):
     elif request.previous_avatar and request.previous_avatar != avatar_id:
         transition_avatar = request.previous_avatar
 
-    if avatar_id.lower() == "sofia" and transition_avatar:
+    if crisis_match:
+        response_text = crisis_response(crisis_match.language)
+    elif leak_request:
+        response_text = leak_refusal(detect_language(raw_text))
+    elif fernanda_third_party_request(avatar_id, raw_text) and flag_enabled(SECURITY_FLAGS["contact"]):
+        response_text = fernanda_refusal(detect_language(raw_text))
+    elif pii_types:
+        response_text = "Por segurança, não informe dados pessoais no chat. Posso ajudar com informações gerais sem guardar esse dado."
+    elif avatar_id.lower() == "sofia" and transition_avatar:
         prev_persona = persona_loader.get_persona(transition_avatar) if persona_loader else None
         prev_nome = prev_persona.get("nome", transition_avatar) if prev_persona else transition_avatar
         prev_role = prev_persona.get("role", prev_persona.get("archetype", "")) if prev_persona else ""
@@ -912,14 +959,15 @@ async def avatar_speak(request: SpeakRequest):
             f"na minha base de conhecimento, mas posso te encaminhar para um especialista ou detalhar "
             f"nossas soluções em {site}."
         )
-            
+    response_text = output_guard(response_text, avatar_id, raw_text, detect_language(raw_text))
     spoken_language = request.language or "pt-BR"
-    if text:
-        inferred_language = detect_language(text)
+    if raw_text:
+        inferred_language = crisis_match.language if crisis_match else detect_language(raw_text)
         if inferred_language in {"es", "en"}:
             spoken_language = inferred_language
     sanitized = sanitize_for_tts(response_text, spoken_language)
-    _save_to_memory(session_key, text, sanitized)
+    if not skip_memory:
+        _save_to_memory(session_key, text, sanitized)
     audio_data = None
     visemes = []
     if viseme_sync:

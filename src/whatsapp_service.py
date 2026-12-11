@@ -5,6 +5,7 @@ import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from src.security_layers import pseudonymize_wamid, redact_phone_for_log
 
 logger = logging.getLogger("whatsapp-service")
 
@@ -37,7 +38,7 @@ class WhatsAppService:
         try:
             numero = self._normalizar_numero(numero_destino)
             msg = self.client.messages.create(from_=TWILIO_WHATSAPP_FROM, to=f"whatsapp:{numero}", body=mensagem)
-            logger.info("✅ WhatsApp Twilio enviado para %s: SID=%s", numero, msg.sid)
+            logger.info("✅ WhatsApp Twilio enviado para %s: SID=%s", redact_phone_for_log(numero), pseudonymize_wamid(msg.sid))
             return {"success": True, "sid": msg.sid}
         except Exception as exc:
             logger.error("❌ Erro WhatsApp Twilio: %s", exc)
@@ -49,7 +50,7 @@ class WhatsAppService:
         try:
             numero = self._normalizar_numero(numero_destino)
             msg = self.client.messages.create(from_=TWILIO_WHATSAPP_FROM, to=f"whatsapp:{numero}", body=mensagem, media_url=[media_url])
-            logger.info("✅ WhatsApp Twilio com mídia para %s: SID=%s", numero, msg.sid)
+            logger.info("✅ WhatsApp Twilio com mídia para %s: SID=%s", redact_phone_for_log(numero), pseudonymize_wamid(msg.sid))
             return {"success": True, "sid": msg.sid}
         except Exception as exc:
             logger.error("❌ Erro WhatsApp Twilio mídia: %s", exc)
@@ -74,7 +75,7 @@ class MetaWhatsAppService:
         """Send a public PDF document through Meta Cloud API without dispatching in tests."""
         numero = self.normalizar_numero(phone_number)
         timestamp = datetime.now(timezone.utc).isoformat()
-        logger.info("Meta WhatsApp catálogo: numero=%s timestamp=%s", numero, timestamp)
+        logger.info("Meta WhatsApp catálogo: numero=%s timestamp=%s", redact_phone_for_log(numero), timestamp)
         if not self.token or not self.phone_number_id:
             logger.error("Meta WhatsApp não configurado: token ou phone number id ausente")
             return {"success": False, "error": "meta_not_configured"}
@@ -96,7 +97,7 @@ class MetaWhatsAppService:
             with urllib.request.urlopen(request, timeout=15) as response:
                 body = json.loads(response.read().decode("utf-8"))
             message_id = body.get("messages", [{}])[0].get("id")
-            logger.info("Meta WhatsApp catálogo enviado: numero=%s message_id=%s", numero, message_id)
+            logger.info("Meta WhatsApp catálogo enviado: numero=%s message_id=%s", redact_phone_for_log(numero), pseudonymize_wamid(message_id))
             return {"success": True, "message_id": message_id, "id": message_id, "response": body}
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -107,10 +108,10 @@ class MetaWhatsAppService:
                 error = "rate_limited"
             else:
                 error = "unknown"
-            logger.error("Meta WhatsApp catálogo falha: numero=%s status=%s error=%s", numero, exc.code, error)
+            logger.error("Meta WhatsApp catálogo falha: numero=%s status=%s error=%s", redact_phone_for_log(numero), exc.code, error)
             return {"success": False, "error": error, "detail": raw, "status_code": exc.code}
         except Exception as exc:
-            logger.error("Meta WhatsApp catálogo exceção: numero=%s error=%s", numero, exc)
+            logger.error("Meta WhatsApp catálogo exceção: numero=%s error=%s", redact_phone_for_log(numero), exc)
             return {"success": False, "error": "unknown", "detail": str(exc)}
 
 
@@ -128,7 +129,7 @@ class MetaWhatsAppService:
     def send_message(self, phone_number: str, message_text: str, pdf_url: str | None = None) -> dict:
         numero = self.normalizar_numero(phone_number)
         timestamp = datetime.now(timezone.utc).isoformat()
-        logger.info("Meta WhatsApp envio: numero=%s timestamp=%s pdf=%s", numero, timestamp, bool(pdf_url))
+        logger.info("Meta WhatsApp envio: numero=%s timestamp=%s pdf=%s", redact_phone_for_log(numero), timestamp, bool(pdf_url))
         if not self.token or not self.phone_number_id:
             logger.error("Meta WhatsApp não configurado: token ou phone number id ausente")
             return {"success": False, "error": "meta_not_configured"}
@@ -152,8 +153,9 @@ class MetaWhatsAppService:
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 body = json.loads(response.read().decode("utf-8"))
-            logger.info("Meta WhatsApp envio sucesso: numero=%s timestamp=%s", numero, timestamp)
-            return {"success": True, "id": body.get("messages", [{}])[0].get("id"), "response": body}
+            message_id = body.get("messages", [{}])[0].get("id")
+            logger.info("Meta WhatsApp envio sucesso: numero=%s timestamp=%s message_id=%s", redact_phone_for_log(numero), timestamp, pseudonymize_wamid(message_id))
+            return {"success": True, "id": message_id, "response": body}
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
             lower = raw.lower()
@@ -163,10 +165,10 @@ class MetaWhatsAppService:
                 error = "rate_limited"
             else:
                 error = "unknown"
-            logger.error("Meta WhatsApp falha: numero=%s timestamp=%s status=%s error=%s", numero, timestamp, exc.code, error)
+            logger.error("Meta WhatsApp falha: numero=%s timestamp=%s status=%s error=%s", redact_phone_for_log(numero), timestamp, exc.code, error)
             return {"success": False, "error": error, "detail": raw, "status_code": exc.code}
         except Exception as exc:
-            logger.error("Meta WhatsApp exceção: numero=%s timestamp=%s error=%s", numero, timestamp, exc)
+            logger.error("Meta WhatsApp exceção: numero=%s timestamp=%s error=%s", redact_phone_for_log(numero), timestamp, exc)
             return {"success": False, "error": "unknown", "detail": str(exc)}
 
 
