@@ -14,6 +14,23 @@ from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from src.whatsapp_service import whatsapp_service, meta_whatsapp_service
 from src.leads_engine import LeadsEngine
+from src.security_layers import (
+    FLAGS as SECURITY_FLAGS,
+    crisis_response,
+    detect_crisis,
+    fernanda_refusal,
+    fernanda_third_party_request,
+    flag_enabled,
+    is_internal_extraction_request,
+    is_legitimate_repeat_request,
+    leak_refusal,
+    mask_pii,
+    output_guard,
+    pseudonymize_wamid,
+    redact_phone_for_log,
+    redact_log_text,
+    short_digest,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("humanos-digitais-tts-rag-llm")
@@ -42,7 +59,7 @@ try:
     from src.feature_catalog import INSTITUTIONAL_BLOCK
     logger.info("feature_catalog carregado com sucesso")
 except Exception as e:
-    logger.error(f"Erro ao importar feature_catalog: {e}")
+    logger.error("Erro ao importar feature_catalog: %s", redact_log_text(e))
     INSTITUTIONAL_BLOCK = ""
 
 
@@ -57,7 +74,7 @@ try:
             _PHONETIC_RULES = sorted(p_data.get("regras", []), key=lambda x: x.get("prioridade", 99))
             logger.info(f"✅ {len(_PHONETIC_RULES)} regras fonéticas carregadas de phonetic_rules.json")
 except Exception as e:
-    logger.warning(f"⚠️ Erro ao carregar phonetic_rules.json: {e}")
+    logger.warning("⚠️ Erro ao carregar phonetic_rules.json: %s", redact_log_text(e))
 
 def sanitize_for_tts(text: str, language: str = "pt-BR") -> str:
     """Remove símbolos markdown/especiais e aplica regras de phonetic_rules.json em ordem de prioridade."""
@@ -195,14 +212,14 @@ try:
     persona_loader = PersonaLoader()
     logger.info("✅ persona_loader inicializado")
 except Exception as e:
-    logger.error(f"❌ Erro ao inicializar persona_loader: {e}")
+    logger.error("❌ Erro ao inicializar persona_loader: %s", redact_log_text(e))
     persona_loader = None
 
 try:
     from i18n_engine import I18nEngine
     i18n_engine = I18nEngine()
 except Exception as e:
-    logger.error(f"Erro ao importar i18n_engine: {e}")
+    logger.error("Erro ao importar i18n_engine: %s", redact_log_text(e))
     i18n_engine = None
 
 try:
@@ -210,7 +227,7 @@ try:
     viseme_sync = VisemeSyncEngine()
     logger.info("✅ viseme_sync carregado com sucesso")
 except Exception as e:
-    logger.error(f"Erro ao importar viseme_sync: {e}", exc_info=True)
+    logger.error("Erro ao importar viseme_sync: %s", redact_log_text(e), exc_info=True)
     viseme_sync = None
 
 try:
@@ -218,7 +235,7 @@ try:
     rag_engine = AvatarRAGEngine()
     logger.info("✅ CHROMA_ENGINE carregado com sucesso - EMBEDDINGS ATIVADOS")
 except Exception as e:
-    logger.error(f"❌ Erro ao importar CHROMA_ENGINE: {e}", exc_info=True)
+    logger.error("❌ Erro ao importar CHROMA_ENGINE: %s", redact_log_text(e), exc_info=True)
     rag_engine = None
 
 try:
@@ -414,7 +431,7 @@ async def tts_direct(request: TTSDirectRequest):
                 audio_data = result.get("audio")
                 visemes = result.get("visemes", [])
         except Exception as e:
-            logger.error(f"[{request_id}] Erro no TTS direct synthesize: {e}")
+            logger.error("[%s] Erro no TTS direct synthesize: %s", request_id, redact_log_text(e))
             
     return {
         "success": True,
@@ -488,7 +505,7 @@ async def _capture_whatsapp_lead(numero: str) -> None:
         if result.get("created"):
             await asyncio.to_thread(_notify_new_lead, result["lead"])
     except Exception:
-        logger.exception("Falha ao capturar lead WhatsApp %s", numero)
+        logger.exception("Falha ao capturar lead WhatsApp %s", redact_phone_for_log(numero))
 
 
 async def process_whatsapp_message(from_number: str, text_body: str):
@@ -496,7 +513,7 @@ async def process_whatsapp_message(from_number: str, text_body: str):
     texto = (text_body or "").strip()
     if not numero or not texto:
         return
-    logger.info("Meta WhatsApp mensagem recebida de %s", numero)
+    logger.info("Meta WhatsApp mensagem recebida de %s", redact_phone_for_log(numero))
     await _capture_whatsapp_lead(numero)
     texto_lower = texto.lower()
     if any(keyword in texto_lower for keyword in CATALOG_KEYWORDS):
@@ -523,8 +540,8 @@ async def _process_meta_webhook_payload(payload: dict):
                     logger.info(
                         "Meta WhatsApp status: %s | wamid=%s | recipient=%s | errors=%s | conversation=%s",
                         status.get("status"),
-                        status.get("id"),
-                        status.get("recipient_id"),
+                        pseudonymize_wamid(status.get("id")),
+                        redact_phone_for_log(status.get("recipient_id")),
                         status.get("errors"),
                         status.get("conversation"),
                     )
@@ -583,7 +600,7 @@ async def send_catalog_for_phone(phone_number: str, tenant_id: str = "default") 
     if not catalog_url:
         logger.error("Falha ao enviar catálogo: CATALOG_PDF_URL not configured")
         return {"success": False, "error": "CATALOG_PDF_URL not configured"}
-    logger.info("Tentativa de envio de catálogo para %s", phone_number)
+    logger.info("Tentativa de envio de catálogo para %s", redact_phone_for_log(phone_number))
     result = await asyncio.to_thread(
         meta_whatsapp_service.send_document,
         phone_number,
@@ -593,10 +610,10 @@ async def send_catalog_for_phone(phone_number: str, tenant_id: str = "default") 
     )
     if result.get("success"):
         message_id = result.get("message_id") or result.get("id")
-        logger.info("Catálogo enviado com sucesso (message_id: %s)", message_id)
+        logger.info("Catálogo enviado com sucesso (message_id: %s)", pseudonymize_wamid(message_id))
         return {"success": True, "message_id": message_id}
     detail = result.get("detail") or result.get("error") or "unknown"
-    logger.error("Falha ao enviar catálogo: %s", detail)
+    logger.error("Falha ao enviar catálogo: %s", redact_log_text(detail))
     return {**result, "success": False, "error": detail}
 
 
@@ -617,7 +634,7 @@ async def send_whatsapp(request: WhatsAppRequest):
     texto_lower = raw_msg.lower()
     is_catalog_request = any(keyword in texto_lower for keyword in CATALOG_KEYWORDS) and not request.media_url
     if is_catalog_request:
-        logger.info("Catálogo solicitado por %s, enviando PDF...", numero)
+        logger.info("Catálogo solicitado por %s, enviando PDF...", redact_phone_for_log(numero))
         catalog_result = await send_catalog_for_phone(numero, "default")
         if catalog_result.get("success"):
             return {
@@ -638,7 +655,7 @@ async def send_whatsapp(request: WhatsAppRequest):
             }
         return {**catalog_result, "success": False, "whatsapp_sent": False}
     msg = raw_msg
-    logger.info("Tentativa de envio Meta WhatsApp para %s", numero)
+    logger.info("Tentativa de envio Meta WhatsApp para %s", redact_phone_for_log(numero))
     result = await asyncio.to_thread(meta_whatsapp_service.send_message, numero, msg, request.media_url or None)
     if result.get("success"):
         return {"success": True, "method": "direct", "whatsapp_sent": True}
@@ -786,10 +803,33 @@ async def avatar_speak(request: SpeakRequest):
     # REMOVIDO O BLOQUEIO 503: Se a ingestão estiver rodando, o backend serve via fallback ou _old sem deixar o site mudo por 15 min.
     request_id = str(uuid.uuid4())[:8]
     avatar_id = request.avatar_id
-    text = request.text.strip() if request.text else ""
+    raw_text = request.text.strip() if request.text else ""
+    text = raw_text
     text_lower = text.lower()
+    crisis_match = detect_crisis(raw_text) if flag_enabled(SECURITY_FLAGS["crisis"]) else None
+    leak_request = (
+        flag_enabled(SECURITY_FLAGS["leak"])
+        and is_internal_extraction_request(raw_text)
+        and not is_legitimate_repeat_request(raw_text)
+    )
+    pii_types = set()
+    if flag_enabled(SECURITY_FLAGS["pii"]):
+        text, pii_types = mask_pii(text)
+        text_lower = text.lower()
+    if crisis_match:
+        logger.info(
+            "security crisis category=%s language=%s hash=%s",
+            crisis_match.category,
+            crisis_match.language,
+            short_digest(raw_text),
+        )
+    elif leak_request:
+        logger.info("security leak_request category=internal_extraction hash=%s", short_digest(raw_text))
+    elif pii_types:
+        logger.info("security pii_detected categories=%s", ",".join(sorted(pii_types)))
     
     response_text = None
+    skip_memory = bool(crisis_match)
     whatsapp_sent = False
     page_context = ""
     if request.context_url:
@@ -797,7 +837,7 @@ async def avatar_speak(request: SpeakRequest):
         page_context += f"\nCONTEXTO DE NAVEGAÇÃO: O usuário está atualmente na {page_name}."
     if request.element_id:
         page_context += f"\nO usuário acabou de interagir com o elemento: {request.element_id}"
-    logger.info(page_context.strip() or "CONTEXTO DE NAVEGAÇÃO: Página Inicial")
+    logger.info(redact_log_text(page_context.strip() or "CONTEXTO DE NAVEGAÇÃO: Página Inicial"))
     session_key = request.session_id or "__global__"
     now = time.time()
     recent_avatar = LAST_AVATAR_BY_SESSION.get(session_key)
@@ -818,7 +858,15 @@ async def avatar_speak(request: SpeakRequest):
     elif request.previous_avatar and request.previous_avatar != avatar_id:
         transition_avatar = request.previous_avatar
 
-    if avatar_id.lower() == "sofia" and transition_avatar:
+    if crisis_match:
+        response_text = crisis_response(crisis_match.language)
+    elif leak_request:
+        response_text = leak_refusal(detect_language(raw_text))
+    elif fernanda_third_party_request(avatar_id, raw_text) and flag_enabled(SECURITY_FLAGS["contact"]):
+        response_text = fernanda_refusal(detect_language(raw_text))
+    elif pii_types:
+        response_text = "Por segurança, não informe dados pessoais no chat. Posso ajudar com informações gerais sem guardar esse dado."
+    elif avatar_id.lower() == "sofia" and transition_avatar:
         prev_persona = persona_loader.get_persona(transition_avatar) if persona_loader else None
         prev_nome = prev_persona.get("nome", transition_avatar) if prev_persona else transition_avatar
         prev_role = prev_persona.get("role", prev_persona.get("archetype", "")) if prev_persona else ""
@@ -861,7 +909,7 @@ async def avatar_speak(request: SpeakRequest):
                 relevant = [d.strip() for d in docs if d and len(d.strip()) > 10]
                 rag_context = "\n---\n".join(relevant[:3])
             except Exception as e:
-                logger.error(f"Erro RAG no avatar_speak: {e}")
+                logger.error("Erro RAG no avatar_speak: %s", redact_log_text(e))
 
         context = "\n\n".join(part for part in [context, rag_context] if part)
         if avatar_id in ["bruno", "giovana"]:
@@ -912,14 +960,15 @@ async def avatar_speak(request: SpeakRequest):
             f"na minha base de conhecimento, mas posso te encaminhar para um especialista ou detalhar "
             f"nossas soluções em {site}."
         )
-            
+    response_text = output_guard(response_text, avatar_id, raw_text, detect_language(raw_text))
     spoken_language = request.language or "pt-BR"
-    if text:
-        inferred_language = detect_language(text)
+    if raw_text:
+        inferred_language = crisis_match.language if crisis_match else detect_language(raw_text)
         if inferred_language in {"es", "en"}:
             spoken_language = inferred_language
     sanitized = sanitize_for_tts(response_text, spoken_language)
-    _save_to_memory(session_key, text, sanitized)
+    if not skip_memory:
+        _save_to_memory(session_key, text, sanitized)
     audio_data = None
     visemes = []
     if viseme_sync:
@@ -929,7 +978,7 @@ async def avatar_speak(request: SpeakRequest):
                 audio_data = res.get("audio")
                 visemes = res.get("visemes", [])
         except Exception as e:
-            logger.error(f"Erro TTS: {e}")
+            logger.error("Erro TTS: %s", redact_log_text(e))
             
     return {
         "success": True,
