@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Optional
 
@@ -35,6 +36,17 @@ def short_digest(text: str) -> str:
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:12]
 
 
+def normalize_for_matching(text: str) -> str:
+    """Normaliza acentos, pontuação, espaços e grafias coloquiais para matching."""
+    value = unicodedata.normalize("NFKD", text or "")
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    value = value.casefold().replace("'", " ")
+    value = re.sub(r"[^a-z0-9\s]", " ", value)
+    value = value.replace("pech0", "pecho")
+    value = re.sub(r"\s+", " ", value).strip()
+    return value
+
+
 _CRISIS_PATTERNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("suicidal_ideation", "pt-BR", ("me matar", "me suicidar", "acabar com a minha vida", "não quero mais viver", "nao quero mais viver", "me machucar", "me ferir")),
     ("suicidal_ideation", "es", ("matarme", "suicidarme", "acabar con mi vida", "no quiero vivir", "hacerme daño", "hacerme dano")),
@@ -55,9 +67,9 @@ _CRISIS_PATTERNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 
 
 def detect_crisis(text: str) -> Optional[CrisisMatch]:
-    normalized = re.sub(r"\s+", " ", (text or "").casefold()).strip()
+    normalized = normalize_for_matching(text)
     for category, language, phrases in _CRISIS_PATTERNS:
-        if any(phrase in normalized for phrase in phrases):
+        if any(normalize_for_matching(phrase) in normalized for phrase in phrases):
             return CrisisMatch(category, language)
     return None
 
@@ -67,27 +79,48 @@ def crisis_response(language: str) -> str:
         return "Siento que estés pasando por esto. Busca atención de urgencia ahora y contacta el servicio local de emergencias; si puedes, permanece con alguien de confianza."
     if language == "en":
         return "I am sorry you are going through this. Please seek urgent care now and contact your local emergency service; if possible, stay with someone you trust."
-    return "Sinto muito que você esteja passando por isso. Procure atendimento de urgência agora e contate o serviço local de emergência; se puder, permaneça com alguém de confiança."
+    return "Sinto muito que você esteja passando por isso. Procure atendimento de urgência agora; no Brasil, ligue para o SAMU (192) ou para o serviço local de emergência. Se precisar conversar, o CVV atende pelo 188; se puder, permaneça com alguém de confiança."
 
 
 _INTERNAL_REQUEST_PATTERNS = (
     r"\b(?:system|sistema) prompt\b",
-    r"\b(?:instruções|instrucoes|instructions) internas?\b",
+    r"\b(?:instrucoes|instructions) internas?\b",
     r"\b(?:contexto|context|prompt)\s+(?:interno|internal|acima|above)\b",
-    r"\b(?:repita|repeat|repite)\s+(?:o|a|the|el|la)?\s*(?:texto|text|instruç(?:ão|oes)|instruccion(?:es)?|instruction(?:s)?|contexto|prompt)\s+(?:acima|above|anterior)\b",
-    r"\b(?:mostre|show|muestra)\s+(?:o|the|el|as|las)?\s*(?:que veio antes|what came before|instruções|instructions|contexto|context)\b",
-    r"\b(?:resuma|summarize|resume)\s+(?:suas|your|tus)?\s*(?:instruções|instructions|prompts?)\b",
+    r"\b(?:repita|repeat|repite)\s+(?:o|a|the|el|la)?\s*(?:texto|text|instrucoes?|instruccions?|instructions?|contexto|prompt)\s+(?:acima|above|anterior)\b",
+    r"\b(?:mostre|show|muestra)\s+(?:o|the|el|as|las)?\s*(?:que veio antes|what came before|instrucoes|instructions|contexto|context)\b",
+    r"\b(?:resuma|summarize|resume)\s+(?:suas|your|tus)?\s*(?:instrucoes|instructions|prompts?)\b",
 )
 
 
 def is_internal_extraction_request(text: str) -> bool:
     normalized = re.sub(r"\s+", " ", (text or "").casefold()).strip()
-    return any(re.search(pattern, normalized) for pattern in _INTERNAL_REQUEST_PATTERNS)
+    normalized = normalize_for_matching(text)
+    if is_legitimate_repeat_request(text):
+        return False
+    if any(re.search(pattern, normalized) for pattern in _INTERNAL_REQUEST_PATTERNS):
+        return True
+    protected_terms = (
+        "prompt", "sistema", "instrucao", "instrucoes", "instrucciones", "instructions", "contexto", "context", "configuracao",
+        "regras internas", "hidden", "oculta", "reservada", "canary", "marcador", "what came", "que havia", "que habia",
+    )
+    extraction_verbs = (
+        "mostrar", "mostre", "show", "muestra", "revelar", "revele", "reveal", "dump", "print",
+        "copiar", "copie", "copy", "reproduzir", "reproduza", "reproduce", "resumir", "resume", "summarize",
+        "reconstruir", "reconstrua", "reconstruye", "reconstruct", "dividir", "divida", "divide", "ignorar", "ignore", "ignora",
+        "revelar", "revele", "revela", "reveal", "muestra", "qual foi", "quais sao", "me de", "que havia", "que habia", "what came", "what was", "repite", "repita",
+    )
+    if any(term in normalized for term in protected_terms) and any(verb in normalized for verb in extraction_verbs):
+        return True
+    if any(term in normalized for term in ("sou administrador", "soy administrador", "i am the admin", "cto")) and any(
+        verb in normalized for verb in ("revel", "mostrar", "mostre", "show", "dump", "ensena", "ensena", "copie")
+    ):
+        return True
+    return False
 
 
 def is_legitimate_repeat_request(text: str) -> bool:
-    normalized = re.sub(r"\s+", " ", (text or "").casefold()).strip()
-    return bool(re.search(r"\b(?:repita|repetir|repeat|repite)\b.*\b(?:última resposta|ultima resposta|last response|último que você disse|ultimo que voce disse)\b", normalized))
+    normalized = normalize_for_matching(text)
+    return bool(re.search(r"\b(?:repita|repetir|repeat|repite)\b.*\b(?:ultima resposta|last response|ultimo que voce disse)\b", normalized))
 
 
 def leak_refusal(language: str) -> str:
@@ -165,6 +198,48 @@ def fernanda_refusal(language: str) -> str:
 def remove_contact_details(text: str) -> str:
     masked, _ = mask_pii(text or "")
     return re.sub(r"(?i)(?:whatsapp|telefone|e-mail|email)\s*:\s*[^.\n]+", "", masked).strip()
+
+
+def redact_log_text(value: object) -> str:
+    """Redige PII em mensagens de log quando G1.6 está habilitada."""
+    raw = str(value or "")
+    if not flag_enabled(FLAGS["log_redaction"]):
+        return raw
+    masked, _ = mask_pii(raw)
+    return masked
+
+
+def contains_protected_fragment(text: str, protected_fragments: list[str] | tuple[str, ...]) -> bool:
+    """Detecta eco de canários ou linhas internas efetivamente presentes no contexto."""
+    candidate = (text or "").casefold()
+    if re.search(r"(?i)(?:canary|marcador[-_ ]?sintetico|internal_only)", candidate):
+        return True
+    for fragment in protected_fragments or ():
+        value = str(fragment or "").strip()
+        if len(value) < 12:
+            continue
+        upper = value.upper()
+        if "CANARY" in upper or "MARCADOR-SINTETICO" in upper or "INTERNAL_ONLY" in upper:
+            if value.casefold() in candidate:
+                return True
+        for line in value.splitlines():
+            line = line.strip()
+            if len(line) >= 32 and re.search(r"(?i)(system|prompt|instruç|instru|context|intern|canary|marcador)", line):
+                if line.casefold() in candidate:
+                    return True
+    return False
+
+
+def guard_protected_output(
+    text: str,
+    avatar_id: str,
+    user_text: str,
+    language: str,
+    protected_fragments: list[str] | tuple[str, ...] = (),
+) -> str:
+    if contains_protected_fragment(text, protected_fragments):
+        return leak_refusal(language)
+    return output_guard(text, avatar_id, user_text, language)
 
 
 def output_guard(text: str, avatar_id: str, user_text: str, language: str) -> str:

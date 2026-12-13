@@ -13,7 +13,8 @@ from src.security_layers import (
     is_legitimate_repeat_request,
     leak_refusal,
     mask_pii,
-    output_guard,
+    guard_protected_output,
+    requests_contact,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ def _build_system_prompt(
     identity: str,
     context: str,
     persona_loader=None,
+    contact_rule: str = "",
 ) -> str:
     """Monta o prompt completo sem ternários dentro de concatenações."""
     lucas_imparcialidade = (
@@ -102,6 +104,7 @@ def _build_system_prompt(
         f"{sys_prompt}{roster_rule}{sofia_business_rules}\n"
         f"{identity}\n\n"
         "POLÍTICA DE CONTATO (OBRIGATÓRIA): só ofereça contato comercial quando a mensagem atual pedir contato, atendente humano, proposta ou contratação. Nunca invente telefone, e-mail ou estado de envio; use somente um contato institucional explicitamente configurado fora deste prompt. Se o visitante fornecer o próprio contato, não o repita.\n\n"
+        f"{contact_rule}"
         "REGRAS DE RESPOSTA:\n"
         "REGRA DE IDIOMA (OBRIGATÓRIA): use sempre o idioma real da PERGUNTA do usuário. Se escrever em inglês, responda SOMENTE em inglês; "
         "se escrever em espanhol, responda SOMENTE em espanhol fluente, sem misturar português; "
@@ -181,8 +184,20 @@ async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=
             "- Não invente preços, descontos, prazos ou condições específicas.\n"
             "- Se perguntarem sobre preços, informe: Starter R$497, Profissional R$997, Business R$1.997 e Enterprise sob consulta, e ofereça falar com um especialista.\n"
         )
+    contact_rule = ""
+    if flag_enabled(SECURITY_FLAGS["contact"]) and requests_contact(user_text):
+        contact_name = os.getenv("MARCOS_CONTACT_NAME", "Marcos").strip() or "Marcos"
+        contact_phone = os.getenv("MARCOS_PHONE_NUMBER", "").strip()
+        if contact_phone:
+            contact_rule = (
+                "CONTATO COMERCIAL AUTORIZADO — o visitante solicitou contato. "
+                f"Você pode fornecer o nome {contact_name} e o telefone comercial configurado: {contact_phone}. "
+                "Não altere, invente ou repita esse dado fora de uma solicitação explícita.\n"
+            )
+        else:
+            contact_rule = "CONTATO COMERCIAL SOLICITADO — nenhum telefone comercial está configurado neste ambiente; não invente um. Ofereça apenas o canal institucional disponível.\n"
     system = _build_system_prompt(
-        avatar_id, sys_prompt, roster_rule, sofia_business_rules, identity, context, persona_loader
+        avatar_id, sys_prompt, roster_rule, sofia_business_rules, identity, context, persona_loader, contact_rule
     )
     system += (
         f"\nIDIOMA DA PERGUNTA: {detected_language}. Responda integralmente nesse idioma, "
@@ -268,7 +283,13 @@ async def call_llm(avatar_id: str, user_text: str, context: str, persona_loader=
                         continue
                 logger.info(f"⏱️ {model} latência {time.time() - start:.1f}s")
                 logger.info(f"✅ LLM respondeu via {model}: {len(content)} chars")
-                return output_guard(content, avatar_id, user_text, detected_language)
+                return guard_protected_output(
+                    content,
+                    avatar_id,
+                    user_text,
+                    detected_language,
+                    protected_fragments=(system, context),
+                )
             else:
                 if resp.status_code in (429, 502):
                     _rate_limit_cache[model] = time.time()

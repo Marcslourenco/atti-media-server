@@ -5,7 +5,7 @@ import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from src.security_layers import pseudonymize_wamid, redact_phone_for_log
+from src.security_layers import pseudonymize_wamid, redact_phone_for_log, redact_log_text
 
 logger = logging.getLogger("whatsapp-service")
 
@@ -41,7 +41,7 @@ class WhatsAppService:
             logger.info("✅ WhatsApp Twilio enviado para %s: SID=%s", redact_phone_for_log(numero), pseudonymize_wamid(msg.sid))
             return {"success": True, "sid": msg.sid}
         except Exception as exc:
-            logger.error("❌ Erro WhatsApp Twilio: %s", exc)
+            logger.error("❌ Erro WhatsApp Twilio: %s", redact_log_text(exc))
             return {"success": False, "error": str(exc)}
 
     def enviar_midia(self, numero_destino: str, mensagem: str, media_url: str) -> dict:
@@ -53,7 +53,7 @@ class WhatsAppService:
             logger.info("✅ WhatsApp Twilio com mídia para %s: SID=%s", redact_phone_for_log(numero), pseudonymize_wamid(msg.sid))
             return {"success": True, "sid": msg.sid}
         except Exception as exc:
-            logger.error("❌ Erro WhatsApp Twilio mídia: %s", exc)
+            logger.error("❌ Erro WhatsApp Twilio mídia: %s", redact_log_text(exc))
             return {"success": False, "error": str(exc)}
 
     def _normalizar_numero(self, numero: str) -> str:
@@ -111,7 +111,7 @@ class MetaWhatsAppService:
             logger.error("Meta WhatsApp catálogo falha: numero=%s status=%s error=%s", redact_phone_for_log(numero), exc.code, error)
             return {"success": False, "error": error, "detail": raw, "status_code": exc.code}
         except Exception as exc:
-            logger.error("Meta WhatsApp catálogo exceção: numero=%s error=%s", redact_phone_for_log(numero), exc)
+            logger.error("Meta WhatsApp catálogo exceção: numero=%s error=%s", redact_phone_for_log(numero), redact_log_text(exc))
             return {"success": False, "error": "unknown", "detail": str(exc)}
 
 
@@ -168,7 +168,7 @@ class MetaWhatsAppService:
             logger.error("Meta WhatsApp falha: numero=%s timestamp=%s status=%s error=%s", redact_phone_for_log(numero), timestamp, exc.code, error)
             return {"success": False, "error": error, "detail": raw, "status_code": exc.code}
         except Exception as exc:
-            logger.error("Meta WhatsApp exceção: numero=%s timestamp=%s error=%s", redact_phone_for_log(numero), timestamp, exc)
+            logger.error("Meta WhatsApp exceção: numero=%s timestamp=%s error=%s", redact_phone_for_log(numero), timestamp, redact_log_text(exc))
             return {"success": False, "error": "unknown", "detail": str(exc)}
 
 

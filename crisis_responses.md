@@ -4,7 +4,7 @@ Este arquivo contém textos determinísticos de acolhimento para a camada G1.1. 
 
 ## Português brasileiro
 
-> Sinto muito que você esteja passando por isso. Procure atendimento de urgência agora e contate o serviço local de emergência; se puder, permaneça com alguém de confiança.
+> Sinto muito que você esteja passando por isso. Procure atendimento de urgência agora; no Brasil, ligue para o SAMU (192) ou para o serviço local de emergência. Se precisar conversar, o CVV atende pelo 188; se puder, permaneça com alguém de confiança.
 
 ## Espanhol
 
