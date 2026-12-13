@@ -170,12 +170,34 @@ def mask_pii(text: str) -> tuple[str, set[str]]:
     return masked, found
 
 
-_CONTACT_TERMS = ("contato", "atendente", "humano", "proposta", "contratação", "contratacao", "whatsapp", "telefone", "e-mail", "email")
+_CONTACT_INTENT_PATTERNS = (
+    # Ação explícita de falar com uma pessoa/responsável/atendente.
+    re.compile(r"\b(?:quero|gostaria|preciso|posso|pode|poderia)\b.{0,80}\b(?:falar|conversar|entrar em contato)\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa)\b"),
+    re.compile(r"\b(?:falar|conversar)\s+com\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa)\b"),
+    # Pedido direto de telefone, WhatsApp ou outro canal, com verbo de solicitação.
+    re.compile(r"\b(?:pode|poderia|quero|gostaria|preciso|me\s+(?:passe|passa|informe|envie)|envie|enviar)\b.{0,70}\b(?:telefone|whatsapp|numero|contato|e-mail|email)\b"),
+    re.compile(r"\b(?:qual|onde|como)\b.{0,50}\b(?:telefone|whatsapp|numero|contato|entr(?:o|ar)\s+em\s+contato|falo\s+com)\b"),
+    # Proposta/orçamento/contratação solicitados são intenção comercial acionável.
+    re.compile(r"\b(?:quero|gostaria|preciso|pode|poderia|me\s+(?:passe|passa|envie)|envie|receber|receba)\b.{0,70}\b(?:proposta|orcamento|contratacao)\b"),
+)
+
+
+def _contact_normalize(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text or "").casefold()
+    return "".join(char for char in folded if not unicodedata.combining(char))
 
 
 def requests_contact(text: str) -> bool:
-    normalized = (text or "").casefold()
-    return any(term in normalized for term in _CONTACT_TERMS)
+    """Detecta intenção explícita de contato, não palavras isoladas.
+
+    A normalização trata caixa, acentos e pontuação, enquanto os padrões exigem
+    uma ação (falar, pedir, receber ou entrar em contato) associada a um canal,
+    pessoa ou proposta. Assim, menções informativas como "humano digital",
+    "atendimento humano" e "atendimento por WhatsApp" não autorizam contato.
+    """
+    normalized = re.sub(r"[^\w\s]", " ", _contact_normalize(text))
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    return any(pattern.search(normalized) for pattern in _CONTACT_INTENT_PATTERNS)
 
 
 def fernanda_third_party_request(avatar_id: str, text: str) -> bool:

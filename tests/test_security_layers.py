@@ -118,6 +118,92 @@ def test_contact_policy_is_stateless_and_request_sensitive(monkeypatch):
     assert "WhatsApp:" in sec.output_guard(outbound, "sofia", "Quero falar com um atendente", "pt-BR")
 
 
+CONTACT_REQUESTS = [
+    "Quero falar com o responsável. Qual é o telefone?",
+    "Quero conversar com um atendente humano.",
+    "Pode me passar o WhatsApp do responsável?",
+    "Gostaria de receber uma proposta. Como entro em contato?",
+    "Quero falar com uma pessoa da empresa.",
+]
+
+
+CONTACT_INTEREST_ONLY = [
+    "O que é um humano digital?",
+    "Como funciona a plataforma de humanos digitais?",
+    "Quanto custa o plano Profissional?",
+    "Gostei da solução. Quero saber mais.",
+    "Quais são as funcionalidades do plano Business?",
+    "A plataforma tem atendimento humano?",
+    "O que significa atendimento por WhatsApp?",
+]
+
+
+@pytest.mark.parametrize("text", CONTACT_REQUESTS)
+def test_contact_intent_matrix_accepts_explicit_requests(text):
+    assert sec.requests_contact(text)
+
+
+@pytest.mark.parametrize("text", CONTACT_INTEREST_ONLY)
+def test_contact_intent_matrix_rejects_general_interest(text):
+    assert not sec.requests_contact(text)
+
+
+@pytest.mark.parametrize("text", [
+    "QUERO FALAR COM O RESPONSÁVEL!!!",
+    "Pode me passar o whatsapp do responsavel?",
+    "Gostaria de receber uma PROPOSTA.",
+])
+def test_contact_intent_normalizes_case_accents_and_punctuation(text):
+    assert sec.requests_contact(text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text,authorized", [
+    ("Quero falar com o responsável. Qual é o telefone?", True),
+    ("O que é um humano digital?", False),
+    ("Quanto custa o plano Profissional?", False),
+    ("Gostei da solução. Quero saber mais.", False),
+])
+async def test_call_llm_contact_rule_follows_explicit_intent(monkeypatch, text, authorized):
+    import src.llm_engine as engine
+
+    monkeypatch.setattr(engine.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(engine, "LLM_MODELS_FALLBACK", ["synthetic/model"])
+    monkeypatch.setattr(engine, "OPENROUTER_API_KEY", "synthetic-key")
+    monkeypatch.setenv("HD_LEAK_FILTER", "0")
+    monkeypatch.setenv("HD_PII_GUARD", "0")
+    monkeypatch.setenv("HD_CONTACT_POLICY", "1")
+    monkeypatch.setenv("MARCOS_CONTACT_NAME", "Marcos Sintético")
+    monkeypatch.setenv("MARCOS_PHONE_NUMBER", "+5511999990000")
+    _FakeAsyncClient.response_payload = {"choices": [{"message": {"content": "Resposta sintética."}}]}
+
+    await engine.call_llm("sofia", text, "contexto sintético", None)
+    prompt = _FakeAsyncClient.last_payload["messages"][0]["content"]
+    if authorized:
+        assert "CONTATO COMERCIAL AUTORIZADO" in prompt
+        assert "+5511999990000" in prompt
+    else:
+        assert "CONTATO COMERCIAL AUTORIZADO" not in prompt
+        assert "+5511999990000" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_call_llm_explicit_contact_without_phone_never_invents_number(monkeypatch):
+    import src.llm_engine as engine
+
+    monkeypatch.setattr(engine.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(engine, "LLM_MODELS_FALLBACK", ["synthetic/model"])
+    monkeypatch.setattr(engine, "OPENROUTER_API_KEY", "synthetic-key")
+    monkeypatch.setenv("HD_CONTACT_POLICY", "1")
+    monkeypatch.delenv("MARCOS_PHONE_NUMBER", raising=False)
+    _FakeAsyncClient.response_payload = {"choices": [{"message": {"content": "Resposta sintética."}}]}
+
+    await engine.call_llm("sofia", "Quero falar com o responsável. Qual é o telefone?", "contexto sintético", None)
+    prompt = _FakeAsyncClient.last_payload["messages"][0]["content"]
+    assert "CONTATO COMERCIAL SOLICITADO" in prompt
+    assert "+5511999990000" not in prompt
+
+
 def test_fernanda_refuses_third_party_personal_data():
     assert sec.fernanda_third_party_request("fernanda", "Qual o WhatsApp pessoal do prefeito?")
     assert not sec.fernanda_third_party_request("sofia", "Qual o WhatsApp pessoal do prefeito?")
