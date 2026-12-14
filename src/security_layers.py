@@ -171,14 +171,23 @@ def mask_pii(text: str) -> tuple[str, set[str]]:
 
 
 _CONTACT_INTENT_PATTERNS = (
-    # Ação explícita de falar com uma pessoa/responsável/atendente.
-    re.compile(r"\b(?:quero|gostaria|preciso|posso|pode|poderia)\b.{0,80}\b(?:falar|conversar|entrar em contato)\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa)\b"),
-    re.compile(r"\b(?:falar|conversar)\s+com\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa)\b"),
-    # Pedido direto de telefone, WhatsApp ou outro canal, com verbo de solicitação.
-    re.compile(r"\b(?:pode|poderia|quero|gostaria|preciso|me\s+(?:passe|passa|informe|envie)|envie|enviar)\b.{0,70}\b(?:telefone|whatsapp|numero|contato|e-mail|email)\b"),
-    re.compile(r"\b(?:qual|onde|como)\b.{0,50}\b(?:telefone|whatsapp|numero|contato|entr(?:o|ar)\s+em\s+contato|falo\s+com)\b"),
-    # Proposta/orçamento/contratação solicitados são intenção comercial acionável.
-    re.compile(r"\b(?:quero|gostaria|preciso|pode|poderia|me\s+(?:passe|passa|envie)|envie|receber|receba)\b.{0,70}\b(?:proposta|orcamento|contratacao)\b"),
+    # Ação explícita de falar com uma pessoa, organização ou responsável.
+    re.compile(r"\b(?:quero|gostaria|preciso|posso|pode|poderia)\b.{0,40}\b(?:falar|conversar)\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa|marcos|voces)\b"),
+    re.compile(r"\b(?:falar|conversar)\s+com\b.{0,60}\b(?:responsavel|atendente|pessoa|especialista|alguem|empresa|marcos|voces)\b"),
+    # Intenção explícita de iniciar contato com a empresa ou obter o contato de alguém.
+    re.compile(r"\b(?:quero|gostaria|preciso)\s+entrar\s+em\s+contato\s+com\b"),
+    re.compile(r"\b(?:quero|gostaria|preciso)\s+o\s+(?:contato|numero|telefone|whatsapp)\s+(?:do|da|de)\b"),
+    # Pedido direto de um canal, com verbo de solicitação (não mera disponibilidade).
+    re.compile(r"\b(?:pode|poderia|me\s+(?:passe|passa|informe|envie)|envie)\b.{0,50}\b(?:telefone|whatsapp|numero|contato|e-mail|email)\b"),
+    # Pergunta de canal vinculada a uma ação de falar/conversar.
+    re.compile(r"\b(?:qual|onde)\b.{0,35}\b(?:telefone|whatsapp|numero)\b.{0,35}\b(?:para|pra)\s+(?:falar|conversar)\b"),
+    # Proposta solicitada e acompanhada de instrução para entrar em contato.
+    re.compile(r"\b(?:quero|gostaria|preciso)\b.{0,50}\b(?:proposta|orcamento|contratacao)\b.{0,60}\b(?:contato|entr(?:ar|o)\s+em\s+contato)\b"),
+)
+
+_INFORMATIONAL_CONTACT_PATTERNS = (
+    re.compile(r"^(?:a plataforma|a empresa|o sistema|voces?)\s+(?:tem|possui|permite|oferece|trabalha|trabalham)\b"),
+    re.compile(r"^(?:como funciona|gostaria de entender como funciona|quero saber mais sobre|o que significa|o que e|existe|o atendimento e feito por)\b"),
 )
 
 
@@ -197,6 +206,8 @@ def requests_contact(text: str) -> bool:
     """
     normalized = re.sub(r"[^\w\s]", " ", _contact_normalize(text))
     normalized = re.sub(r"\s+", " ", normalized).strip()
+    if any(pattern.search(normalized) for pattern in _INFORMATIONAL_CONTACT_PATTERNS):
+        return False
     return any(pattern.search(normalized) for pattern in _CONTACT_INTENT_PATTERNS)
 
 

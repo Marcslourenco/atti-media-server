@@ -124,17 +124,34 @@ CONTACT_REQUESTS = [
     "Pode me passar o WhatsApp do responsável?",
     "Gostaria de receber uma proposta. Como entro em contato?",
     "Quero falar com uma pessoa da empresa.",
+    "Quero o contato do Marcos.",
+    "Me passa o número dele.",
+    "Como faço para falar com o responsável?",
+    "Quero conversar com alguém da empresa.",
+    "Pode me passar o telefone?",
+    "Gostaria de falar com um atendente.",
+    "Quero entrar em contato com vocês.",
+    "Preciso conversar com uma pessoa responsável pela proposta.",
+    "Qual é o telefone para falar com vocês?",
+    "Quero falar diretamente com Marcos.",
 ]
 
 
 CONTACT_INTEREST_ONLY = [
     "O que é um humano digital?",
-    "Como funciona a plataforma de humanos digitais?",
+    "A plataforma tem atendimento humano?",
+    "O atendimento é feito por WhatsApp?",
+    "A empresa possui um telefone de atendimento?",
+    "Como funciona o contato com a empresa?",
+    "Gostaria de entender como funciona o atendimento.",
+    "Quero saber mais sobre o atendimento comercial.",
+    "A plataforma permite falar com uma pessoa?",
+    "Como funciona a contratação da plataforma?",
     "Quanto custa o plano Profissional?",
     "Gostei da solução. Quero saber mais.",
     "Quais são as funcionalidades do plano Business?",
-    "A plataforma tem atendimento humano?",
-    "O que significa atendimento por WhatsApp?",
+    "Existe atendimento por telefone?",
+    "Vocês trabalham com WhatsApp?",
 ]
 
 
@@ -151,19 +168,17 @@ def test_contact_intent_matrix_rejects_general_interest(text):
 @pytest.mark.parametrize("text", [
     "QUERO FALAR COM O RESPONSÁVEL!!!",
     "Pode me passar o whatsapp do responsavel?",
-    "Gostaria de receber uma PROPOSTA.",
+    "Gostaria de receber uma PROPOSTA. Como entro em contato?",
 ])
 def test_contact_intent_normalizes_case_accents_and_punctuation(text):
     assert sec.requests_contact(text)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text,authorized", [
-    ("Quero falar com o responsável. Qual é o telefone?", True),
-    ("O que é um humano digital?", False),
-    ("Quanto custa o plano Profissional?", False),
-    ("Gostei da solução. Quero saber mais.", False),
-])
+@pytest.mark.parametrize(
+    "text,authorized",
+    [(text, True) for text in CONTACT_REQUESTS] + [(text, False) for text in CONTACT_INTEREST_ONLY],
+)
 async def test_call_llm_contact_rule_follows_explicit_intent(monkeypatch, text, authorized):
     import src.llm_engine as engine
 
