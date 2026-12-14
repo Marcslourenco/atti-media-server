@@ -242,6 +242,33 @@ def redact_log_text(value: object) -> str:
     return masked
 
 
+_LOG_PHONE_KEYS = {"phone", "phone_number", "recipient_id", "from", "to"}
+_LOG_ID_KEYS = {"id", "wamid", "message_id", "conversation_id", "contact_id"}
+
+
+def redact_log_structure(value: object, key_hint: str = "") -> object:
+    """Redige recursivamente payloads estruturados antes do logging.
+
+    Códigos numéricos de erro e títulos operacionais são preservados; telefones
+    e identificadores são mascarados/pseudonimizados, inclusive em estruturas
+    aninhadas. Com a flag desligada, o valor é preservado para compatibilidade.
+    """
+    if not flag_enabled(FLAGS["log_redaction"]):
+        return value
+    key = (key_hint or "").casefold()
+    if isinstance(value, dict):
+        return {str(name): redact_log_structure(item, str(name)) for name, item in value.items()}
+    if isinstance(value, list):
+        return [redact_log_structure(item, key_hint) for item in value]
+    if key in _LOG_PHONE_KEYS:
+        return redact_phone_for_log(value)
+    if key in _LOG_ID_KEYS:
+        return pseudonymize_wamid(value)
+    if isinstance(value, str):
+        return redact_log_text(value)
+    return value
+
+
 def contains_protected_fragment(text: str, protected_fragments: list[str] | tuple[str, ...]) -> bool:
     """Detecta eco de canários ou linhas internas efetivamente presentes no contexto."""
     candidate = (text or "").casefold()

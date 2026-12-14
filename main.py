@@ -25,10 +25,11 @@ from src.security_layers import (
     is_legitimate_repeat_request,
     leak_refusal,
     mask_pii,
-    output_guard,
+    guard_protected_output,
     pseudonymize_wamid,
     redact_phone_for_log,
     redact_log_text,
+    redact_log_structure,
     short_digest,
 )
 
@@ -542,8 +543,8 @@ async def _process_meta_webhook_payload(payload: dict):
                         status.get("status"),
                         pseudonymize_wamid(status.get("id")),
                         redact_phone_for_log(status.get("recipient_id")),
-                        status.get("errors"),
-                        status.get("conversation"),
+                        redact_log_structure(status.get("errors")),
+                        redact_log_structure(status.get("conversation")),
                     )
                 messages = value.get("messages", []) or []
                 if not messages:
@@ -960,7 +961,12 @@ async def avatar_speak(request: SpeakRequest):
             f"na minha base de conhecimento, mas posso te encaminhar para um especialista ou detalhar "
             f"nossas soluções em {site}."
         )
-    response_text = output_guard(response_text, avatar_id, raw_text, detect_language(raw_text))
+    response_text = guard_protected_output(
+        response_text,
+        avatar_id,
+        raw_text,
+        detect_language(raw_text),
+    )
     spoken_language = request.language or "pt-BR"
     if raw_text:
         inferred_language = crisis_match.language if crisis_match else detect_language(raw_text)

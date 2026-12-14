@@ -244,6 +244,23 @@ def test_protected_output_rejects_context_canary_but_allows_normal_answer(monkey
     assert "atendimento por voz" in allowed
 
 
+def test_avatar_endpoint_finalizes_all_responses_through_protected_guard():
+    source = Path(__file__).parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    endpoint = next(node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef) and node.name == "avatar_speak")
+    guard_lines = [
+        node.lineno for node in ast.walk(endpoint)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "guard_protected_output"
+    ]
+    return_lines = [node.lineno for node in ast.walk(endpoint) if isinstance(node, ast.Return)]
+    assert guard_lines, "avatar_speak deve usar guard_protected_output"
+    assert min(guard_lines) < min(return_lines), "a proteção deve ocorrer antes do retorno HTTP"
+    assert not any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "output_guard"
+        for node in ast.walk(endpoint)
+    )
+
+
 class _FakeResponse:
     status_code = 200
 
@@ -394,6 +411,38 @@ async def test_meta_status_log_redacts_synthetic_phone_and_wamid(monkeypatch, ca
     assert synthetic_phone not in caplog.text
     assert synthetic_wamid not in caplog.text
     assert "131026" in caplog.text
+    assert "wamid:" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_meta_status_log_redacts_nested_errors_and_conversation(monkeypatch, caplog):
+    import main
+
+    monkeypatch.setenv("HD_LOG_REDACTION", "1")
+    synthetic_phone = "5511988887777"
+    synthetic_wamid = "wamid.SYNTHETIC-NESTED"
+    payload = {
+        "entry": [{"changes": [{"value": {"statuses": [{
+            "status": "failed",
+            "id": synthetic_wamid,
+            "recipient_id": synthetic_phone,
+            "errors": [{
+                "code": 131026,
+                "title": "Undeliverable",
+                "details": {"phone": synthetic_phone, "message_id": "msg-sensitive-001"},
+            }],
+            "conversation": {
+                "id": "conversation-sensitive-001",
+                "origin": {"phone_number": synthetic_phone, "contact_id": "contact-sensitive-001"},
+            },
+        }]}}]}]
+    }
+    with caplog.at_level(logging.INFO):
+        await main._process_meta_webhook_payload(payload)
+    for sensitive in (synthetic_phone, synthetic_wamid, "msg-sensitive-001", "conversation-sensitive-001", "contact-sensitive-001"):
+        assert sensitive not in caplog.text
+    assert "131026" in caplog.text
+    assert "Undeliverable" in caplog.text
     assert "wamid:" in caplog.text
 
 
