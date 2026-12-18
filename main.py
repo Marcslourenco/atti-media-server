@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from src.whatsapp_service import whatsapp_service, meta_whatsapp_service
 from src.leads_engine import LeadsEngine
+from src.crisis_safety import CRISIS_RESPONSE, detect_crisis
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("humanos-digitais-tts-rag-llm")
@@ -788,8 +789,9 @@ async def avatar_speak(request: SpeakRequest):
     avatar_id = request.avatar_id
     text = request.text.strip() if request.text else ""
     text_lower = text.lower()
-    
-    response_text = None
+    crisis_detected = detect_crisis(text)
+
+    response_text = CRISIS_RESPONSE if crisis_detected else None
     whatsapp_sent = False
     page_context = ""
     if request.context_url:
@@ -818,7 +820,7 @@ async def avatar_speak(request: SpeakRequest):
     elif request.previous_avatar and request.previous_avatar != avatar_id:
         transition_avatar = request.previous_avatar
 
-    if avatar_id.lower() == "sofia" and transition_avatar:
+    if not crisis_detected and avatar_id.lower() == "sofia" and transition_avatar:
         prev_persona = persona_loader.get_persona(transition_avatar) if persona_loader else None
         prev_nome = prev_persona.get("nome", transition_avatar) if prev_persona else transition_avatar
         prev_role = prev_persona.get("role", prev_persona.get("archetype", "")) if prev_persona else ""
@@ -836,7 +838,7 @@ async def avatar_speak(request: SpeakRequest):
             response_text = f"Oi! Percebi que você se interessou pel{artigo} {prev_nome}{qualificacao}. Se precisar de mais informações ou quiser conhecer outros especialistas, estou aqui."
     # 1. GREETING BYPASS EXPLÍCITO: Se request.is_greeting for True ou for saudação óbvia, usa o texto exato ou saudação oficial sem RAG
     saudacoes = ["oi", "olá", "ola", "bom dia", "boa tarde", "boa noite", "oi!", "olá!", "e aí", "eai", "tudo bem?", "hey", "hello", "sofia", "rafael", "clara", "lucas", "amanda", "fernanda", "marina", "roberto", "luisa", "lais", "paula", "bruno", "giovana", "marcos", "carol", "bruno_giovana", "marcos_carol"]
-    if (request.is_greeting or text_lower in saudacoes or text == "" or "sou a sofia" in text_lower or "anfitriã" in text_lower) and not response_text:
+    if (not crisis_detected and (request.is_greeting or text_lower in saudacoes or text == "" or "sou a sofia" in text_lower or "anfitriã" in text_lower) and not response_text):
         if request.is_greeting and text and text not in saudacoes:
             response_text = text
         elif avatar_id.lower() == "sofia":
@@ -851,7 +853,7 @@ async def avatar_speak(request: SpeakRequest):
                 response_text = f"Olá! Sou {artigo} {p_nome}. Como posso ajudar?"
 
     # 2. Perguntas reais: RAG -> LLM -> TTS. Nunca retorna fragmento cru do RAG.
-    if not response_text:
+    if not crisis_detected and not response_text:
         context = page_context.strip()
         rag_context = ""
         if rag_engine:
@@ -899,7 +901,7 @@ async def avatar_speak(request: SpeakRequest):
         response_text = finalize_for_tts(llm_answer, complexity) if llm_answer else None
 
     # 3. Fallback Dinâmico Final
-    if not response_text:
+    if not crisis_detected and not response_text:
         persona_obj = persona_loader.get_persona(avatar_id) if 'persona_loader' in globals() and persona_loader else None
         nome_av = persona_obj.get("nome", avatar_id) if persona_obj else avatar_id
         artigo = "a" if avatar_id.lower() in FEMININE_AVATAR_IDS else "o"
@@ -938,5 +940,6 @@ async def avatar_speak(request: SpeakRequest):
         "visemes": visemes,
         "avatar_id": avatar_id,
         "request_id": request_id,
-        "whatsapp_sent": whatsapp_sent
+        "whatsapp_sent": whatsapp_sent,
+        "crisis_protected": crisis_detected
     }
